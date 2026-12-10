@@ -1,0 +1,6 @@
+{
+  "name": "CampusWell AI",
+  "description": "AI-powered Student Wellbeing Early Warning System helping universities identify students who may need wellbeing support through voluntary check-ins and early warning indicators.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
