@@ -294,14 +294,22 @@ export async function sendSupportAssistantMessage(params: {
     const safeReply = parsed ? toSafeString(parsed.reply, '').trim() : '';
 
     if (!response.ok || !parsed || !safeReply) {
-      const defaultNotice = !response.ok
-        ? `Gemini AI returned status ${response.status}. Showing predefined guided wellbeing support.`
-        : 'Gemini AI returned an unexpected response format. Showing predefined guided wellbeing support.';
+      const defaultNotice =
+        response.status === 404
+          ? 'API endpoint /api/support-assistant/chat returned 404 (Not Found). Verify that the Vercel serverless function is deployed.'
+          : !response.ok
+          ? `Gemini AI endpoint returned HTTP ${response.status}. Showing predefined guided wellbeing support.`
+          : 'Gemini AI returned an unexpected response format. Showing predefined guided wellbeing support.';
       const extractedError = parsed
         ? extractSafeErrorMessage(parsed, defaultNotice)
         : defaultNotice;
 
-      return generateFallbackSupportReply(message, extractedError);
+      const finalNotice =
+        response.status === 404 && !extractedError.includes('404')
+          ? `HTTP 404 on /api/support-assistant/chat: ${extractedError}`
+          : extractedError;
+
+      return generateFallbackSupportReply(message, finalNotice);
     }
 
     const safeModel = toSafeString(parsed.model, 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
