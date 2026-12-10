@@ -13,6 +13,7 @@ import {
   DemoWalkthroughBanner,
 } from './components/demo/DemoWalkthroughBanner';
 import { AppShell } from './components/layout/AppShell';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { DEMO_COUNSELOR, DEMO_STUDENT } from './data/demoData';
 import { AISupportPage } from './pages/AISupportPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
@@ -705,19 +706,28 @@ export default function App() {
         )}
 
         {activePage === 'ai-assistant' && (
-          <AISupportPage
-            activeStudent={activeStudent}
-            messages={activeState.chatMessages}
-            onAppendMessages={handleAppendChatMessages}
-            onClearConversation={handleClearChat}
-            onCreateSupportRequest={handleCreateSupportRequest}
-            onGoToCheckIn={() => setActivePage('checkin')}
-            onGoToDashboard={() => {
+          <ErrorBoundary
+            scopeLabel="AI Support Assistant"
+            onFallbackNavigate={() => {
               setUserRole('student');
               setActivePage('dashboard');
             }}
-            onGoToEarlyWarning={() => setActivePage('early-warning')}
-          />
+            fallbackNavigateLabel="Return to Student Dashboard"
+          >
+            <AISupportPage
+              activeStudent={activeStudent}
+              messages={activeState.chatMessages}
+              onAppendMessages={handleAppendChatMessages}
+              onClearConversation={handleClearChat}
+              onCreateSupportRequest={handleCreateSupportRequest}
+              onGoToCheckIn={() => setActivePage('checkin')}
+              onGoToDashboard={() => {
+                setUserRole('student');
+                setActivePage('dashboard');
+              }}
+              onGoToEarlyWarning={() => setActivePage('early-warning')}
+            />
+          </ErrorBoundary>
         )}
 
         {activePage === 'counselor' && (

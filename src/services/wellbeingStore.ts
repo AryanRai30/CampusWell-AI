@@ -19,6 +19,7 @@ import {
   SupportRequest,
   WellbeingStatus,
 } from '../types/wellbeing';
+import { toSafeString, toSafeStringArray } from '../utils/safeText';
 
 const STORAGE_KEY = 'campuswell_ai_phase3_consent_state_v1';
 
@@ -346,6 +347,34 @@ function normalizeCheckIn(entry: Partial<CheckInEntry>): CheckInEntry {
   };
 }
 
+function normalizeChatMessage(raw: unknown, idx: number): SupportChatMessage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const safeText = toSafeString(record.text, '').trim();
+  if (!safeText) return null;
+
+  const sender: SupportChatMessage['sender'] =
+    record.sender === 'student' ? 'student' : 'assistant';
+  const source: SupportChatMessage['source'] =
+    record.source === 'gemini' || record.source === 'fallback' || record.source === 'system'
+      ? record.source
+      : undefined;
+  const safeModel = toSafeString(record.model, '').trim();
+
+  return {
+    id: toSafeString(record.id, `msg-${idx}-${Date.now()}`),
+    sender,
+    text: safeText,
+    timestamp: toSafeString(record.timestamp, ''),
+    source,
+    model: safeModel || undefined,
+    suggestedActivities: toSafeStringArray(record.suggestedActivities),
+    recommendedResources: toSafeStringArray(record.recommendedResources),
+    encourageCounselor: Boolean(record.encourageCounselor),
+    urgentSafetyFlag: Boolean(record.urgentSafetyFlag),
+  };
+}
+
 function mergeWorkflows(
   defaults: Record<string, CounselorCaseWorkflow>,
   saved?: Record<string, CounselorCaseWorkflow>
@@ -411,10 +440,17 @@ export function loadWellbeingState(): CampusWellState {
       appointments: Array.isArray(parsed.appointments)
         ? parsed.appointments
         : defaults.appointments,
-      chatMessages:
-        Array.isArray(parsed.chatMessages) && parsed.chatMessages.length > 0
-          ? parsed.chatMessages
-          : [createWelcomeChatMessage(activeStudent.firstName)],
+      chatMessages: (() => {
+        if (!Array.isArray(parsed.chatMessages)) {
+          return [createWelcomeChatMessage(activeStudent.firstName)];
+        }
+        const normalized = parsed.chatMessages
+          .map((item, idx) => normalizeChatMessage(item, idx))
+          .filter((item): item is SupportChatMessage => item !== null);
+        return normalized.length > 0
+          ? normalized
+          : [createWelcomeChatMessage(activeStudent.firstName)];
+      })(),
       studentConsent,
       settings: parsed.settings ? { ...defaults.settings, ...parsed.settings } : defaults.settings,
     };

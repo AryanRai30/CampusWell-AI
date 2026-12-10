@@ -16,8 +16,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { SUPPORT_RESOURCES } from '../data/demoData';
-import { sendSupportAssistantMessage } from '../services/supportAssistantService';
+import {
+  generateFallbackSupportReply,
+  sendSupportAssistantMessage,
+} from '../services/supportAssistantService';
 import { ContactChannelOption, StudentProfile, SupportChatMessage } from '../types/wellbeing';
+import { extractSafeErrorMessage, toSafeString, toSafeStringArray } from '../utils/safeText';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Modal } from '../components/ui/Modal';
@@ -68,7 +72,8 @@ const CONVERSATION_STARTERS = [
 function getSourceLabel(msg: SupportChatMessage): string | null {
   if (msg.sender !== 'assistant') return null;
   if (msg.source === 'gemini') {
-    return `Gemini AI (${msg.model ?? 'gemini-3.5-flash-lite'})`;
+    const modelLabel = toSafeString(msg.model, 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
+    return `Gemini AI (${modelLabel})`;
   }
   if (msg.source === 'fallback') {
     return 'Predefined Guided Support (AI Offline Fallback)';
@@ -129,31 +134,64 @@ export const AISupportPage: React.FC<AISupportPageProps> = ({
     setIsSending(true);
     setFallbackNotice(null);
 
-    const result = await sendSupportAssistantMessage({
-      message: trimmed,
-      history: nextHistory,
-      studentFirstName: activeStudent.firstName,
-    });
+    try {
+      const result = await sendSupportAssistantMessage({
+        message: trimmed,
+        history: nextHistory,
+        studentFirstName: activeStudent.firstName,
+      });
 
-    const replyTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const assistantMsg: SupportChatMessage = {
-      id: `ast-${Date.now() + 1}`,
-      sender: 'assistant',
-      text: result.reply,
-      timestamp: replyTime,
-      source: result.source,
-      model: result.model,
-      suggestedActivities: result.suggestedActivities,
-      recommendedResources: result.recommendedResources,
-      encourageCounselor: result.encourageCounselor,
-      urgentSafetyFlag: result.urgentSafetyFlag,
-    };
+      const replyTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const safeReplyText =
+        toSafeString(result?.reply, '').trim() ||
+        'Thank you for sharing. I am here to support you—please try rephrasing or explore the campus support options on this page.';
+      const safeModel = toSafeString(result?.model, '').trim() || undefined;
+      const assistantMsg: SupportChatMessage = {
+        id: `ast-${Date.now() + 1}`,
+        sender: 'assistant',
+        text: safeReplyText,
+        timestamp: replyTime,
+        source: result?.source ?? 'fallback',
+        model: safeModel,
+        suggestedActivities: toSafeStringArray(result?.suggestedActivities),
+        recommendedResources: toSafeStringArray(result?.recommendedResources),
+        encourageCounselor: Boolean(result?.encourageCounselor),
+        urgentSafetyFlag: Boolean(result?.urgentSafetyFlag),
+      };
 
-    onAppendMessages([assistantMsg]);
-    if (result.fallbackNotice) {
-      setFallbackNotice(result.fallbackNotice);
+      onAppendMessages([assistantMsg]);
+      if (result?.fallbackNotice) {
+        setFallbackNotice(
+          extractSafeErrorMessage(
+            result.fallbackNotice,
+            'Gemini AI is temporarily unavailable. Showing predefined guided wellbeing support.'
+          )
+        );
+      }
+    } catch (err: unknown) {
+      const safeErrorNotice = extractSafeErrorMessage(
+        err,
+        'Could not complete the AI request right now. Showing predefined guided wellbeing support.'
+      );
+      const fallbackResult = generateFallbackSupportReply(trimmed, safeErrorNotice);
+      const replyTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      onAppendMessages([
+        {
+          id: `ast-${Date.now() + 1}`,
+          sender: 'assistant',
+          text: toSafeString(fallbackResult.reply, ''),
+          timestamp: replyTime,
+          source: fallbackResult.source,
+          suggestedActivities: toSafeStringArray(fallbackResult.suggestedActivities),
+          recommendedResources: toSafeStringArray(fallbackResult.recommendedResources),
+          encourageCounselor: Boolean(fallbackResult.encourageCounselor),
+          urgentSafetyFlag: Boolean(fallbackResult.urgentSafetyFlag),
+        },
+      ]);
+      setFallbackNotice(safeErrorNotice);
+    } finally {
+      setIsSending(false);
     }
-    setIsSending(false);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -290,7 +328,7 @@ export const AISupportPage: React.FC<AISupportPageProps> = ({
           {fallbackNotice && (
             <div className="px-6 py-2.5 bg-amber-50 border-b border-amber-200/80 text-xs text-amber-900 flex items-center gap-2">
               <AlertTriangle className="h-3.5 w-3.5 text-amber-700 shrink-0" aria-hidden="true" />
-              <span>{fallbackNotice}</span>
+              <span>{extractSafeErrorMessage(fallbackNotice, 'Showing predefined guided wellbeing support.')}</span>
             </div>
           )}
 
@@ -300,13 +338,21 @@ export const AISupportPage: React.FC<AISupportPageProps> = ({
             className="p-6 space-y-5 min-h-[380px] max-h-[540px] overflow-y-auto bg-[#F8FAFC]/70"
             aria-live="polite"
           >
-            {messages.map((msg) => {
+            {messages.map((msg, msgIndex) => {
               const sourceLabel = getSourceLabel(msg);
               const isStudent = msg.sender === 'student';
+              const safeMsgId = toSafeString(msg.id, `chat-msg-${msgIndex}`);
+              const safeText = toSafeString(
+                msg.text,
+                'Support message could not be displayed.'
+              );
+              const safeTimestamp = toSafeString(msg.timestamp, '');
+              const safeActivities = toSafeStringArray(msg.suggestedActivities);
+              const safeResources = toSafeStringArray(msg.recommendedResources);
 
               return (
                 <div
-                  key={msg.id}
+                  key={safeMsgId}
                   className={`flex flex-col ${isStudent ? 'items-end' : 'items-start'}`}
                 >
                   <div
@@ -318,37 +364,33 @@ export const AISupportPage: React.FC<AISupportPageProps> = ({
                         : 'bg-white border border-slate-200/90 text-slate-800'
                     }`}
                   >
-                    <p className="whitespace-pre-line">{msg.text}</p>
+                    <p className="whitespace-pre-line">{safeText}</p>
 
-                    {!isStudent &&
-                      msg.suggestedActivities &&
-                      msg.suggestedActivities.length > 0 && (
-                        <div className="pt-2.5 border-t border-slate-200/70 space-y-1.5">
-                          <p className="text-xs font-semibold text-slate-900">
-                            Practical Steps You Can Try
-                          </p>
-                          <ul className="space-y-1 text-xs text-slate-700 list-disc pl-4">
-                            {msg.suggestedActivities.map((activity) => (
-                              <li key={activity}>{activity}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                    {!isStudent && safeActivities.length > 0 && (
+                      <div className="pt-2.5 border-t border-slate-200/70 space-y-1.5">
+                        <p className="text-xs font-semibold text-slate-900">
+                          Practical Steps You Can Try
+                        </p>
+                        <ul className="space-y-1 text-xs text-slate-700 list-disc pl-4">
+                          {safeActivities.map((activity, idx) => (
+                            <li key={`${safeMsgId}-act-${idx}`}>{activity}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
-                    {!isStudent &&
-                      msg.recommendedResources &&
-                      msg.recommendedResources.length > 0 && (
-                        <div className="pt-2.5 border-t border-slate-200/70 space-y-1.5">
-                          <p className="text-xs font-semibold text-slate-900">
-                            Relevant Campus Support
-                          </p>
-                          <ul className="space-y-1 text-xs text-[#0369A1]">
-                            {msg.recommendedResources.map((res) => (
-                              <li key={res}>{res}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                    {!isStudent && safeResources.length > 0 && (
+                      <div className="pt-2.5 border-t border-slate-200/70 space-y-1.5">
+                        <p className="text-xs font-semibold text-slate-900">
+                          Relevant Campus Support
+                        </p>
+                        <ul className="space-y-1 text-xs text-[#0369A1]">
+                          {safeResources.map((res, idx) => (
+                            <li key={`${safeMsgId}-res-${idx}`}>{res}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                     {!isStudent && msg.encourageCounselor && (
                       <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
@@ -368,7 +410,7 @@ export const AISupportPage: React.FC<AISupportPageProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-1 px-1">
-                    <span className="font-mono tabular-nums">{msg.timestamp}</span>
+                    <span className="font-mono tabular-nums">{safeTimestamp}</span>
                     {sourceLabel && (
                       <>
                         <span aria-hidden="true">·</span>

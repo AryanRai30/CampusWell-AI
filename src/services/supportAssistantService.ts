@@ -1,5 +1,6 @@
 import { DEMO_STUDENT, SUPPORT_RESOURCES } from '../data/demoData';
 import { SupportChatMessage, SupportChatSource } from '../types/wellbeing';
+import { extractSafeErrorMessage, toSafeString, toSafeStringArray } from '../utils/safeText';
 
 export interface SupportAssistantReplyResult {
   reply: string;
@@ -193,14 +194,23 @@ const FALLBACK_TOPIC_RULES: TopicRule[] = [
 
 export function generateFallbackSupportReply(
   message: string,
-  fallbackReason?: string
+  fallbackReason?: unknown
 ): SupportAssistantReplyResult {
-  if (detectUrgentSafetyConcern(message)) {
+  const safeMessage = toSafeString(message, '');
+  const safeNotice =
+    fallbackReason !== undefined && fallbackReason !== null
+      ? extractSafeErrorMessage(
+          fallbackReason,
+          'Gemini AI is temporarily unavailable. Showing predefined guided wellbeing support.'
+        )
+      : undefined;
+
+  if (detectUrgentSafetyConcern(safeMessage)) {
     return buildUrgentSafetyReply();
   }
 
   for (const rule of FALLBACK_TOPIC_RULES) {
-    if (rule.keywords.some((pattern) => pattern.test(message))) {
+    if (rule.keywords.some((pattern) => pattern.test(safeMessage))) {
       return {
         reply: rule.reply,
         suggestedActivities: rule.suggestedActivities,
@@ -208,7 +218,7 @@ export function generateFallbackSupportReply(
         encourageCounselor: rule.encourageCounselor,
         urgentSafetyFlag: false,
         source: 'fallback',
-        fallbackNotice: fallbackReason,
+        fallbackNotice: safeNotice,
       };
     }
   }
@@ -229,7 +239,7 @@ export function generateFallbackSupportReply(
     encourageCounselor: false,
     urgentSafetyFlag: false,
     source: 'fallback',
-    fallbackNotice: fallbackReason,
+    fallbackNotice: safeNotice,
   };
 }
 
@@ -271,40 +281,47 @@ export async function sendSupportAssistantMessage(params: {
     });
 
     const rawBody = await response.text();
-    let data: (Partial<SupportAssistantReplyResult> & { error?: string }) | null = null;
+    let parsed: Record<string, unknown> | null = null;
     try {
-      data = rawBody
-        ? (JSON.parse(rawBody) as Partial<SupportAssistantReplyResult> & { error?: string })
-        : null;
+      const json: unknown = rawBody ? JSON.parse(rawBody) : null;
+      if (json && typeof json === 'object' && !Array.isArray(json)) {
+        parsed = json as Record<string, unknown>;
+      }
     } catch {
-      data = null;
+      parsed = null;
     }
 
-    if (!response.ok || !data || !data.reply) {
-      return generateFallbackSupportReply(
-        message,
-        data?.error ||
-          `Gemini AI returned status ${response.status}. Showing predefined guided wellbeing support.`
-      );
+    const safeReply = parsed ? toSafeString(parsed.reply, '').trim() : '';
+
+    if (!response.ok || !parsed || !safeReply) {
+      const defaultNotice = !response.ok
+        ? `Gemini AI returned status ${response.status}. Showing predefined guided wellbeing support.`
+        : 'Gemini AI returned an unexpected response format. Showing predefined guided wellbeing support.';
+      const extractedError = parsed
+        ? extractSafeErrorMessage(parsed, defaultNotice)
+        : defaultNotice;
+
+      return generateFallbackSupportReply(message, extractedError);
     }
+
+    const safeModel = toSafeString(parsed.model, 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
 
     return {
-      reply: data.reply,
-      suggestedActivities: Array.isArray(data.suggestedActivities)
-        ? data.suggestedActivities
-        : [],
-      recommendedResources: Array.isArray(data.recommendedResources)
-        ? data.recommendedResources
-        : [],
-      encourageCounselor: Boolean(data.encourageCounselor),
-      urgentSafetyFlag: Boolean(data.urgentSafetyFlag),
-      source: data.source === 'system' ? 'system' : 'gemini',
-      model: data.model ?? 'gemini-3.5-flash-lite',
+      reply: safeReply,
+      suggestedActivities: toSafeStringArray(parsed.suggestedActivities),
+      recommendedResources: toSafeStringArray(parsed.recommendedResources),
+      encourageCounselor: Boolean(parsed.encourageCounselor),
+      urgentSafetyFlag: Boolean(parsed.urgentSafetyFlag),
+      source: parsed.source === 'system' ? 'system' : 'gemini',
+      model: safeModel,
     };
-  } catch {
+  } catch (err: unknown) {
     return generateFallbackSupportReply(
       message,
-      'Could not reach the Gemini AI endpoint. Showing predefined guided wellbeing support.'
+      extractSafeErrorMessage(
+        err,
+        'Could not reach the Gemini AI endpoint. Showing predefined guided wellbeing support.'
+      )
     );
   }
 }

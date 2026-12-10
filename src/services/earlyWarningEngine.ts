@@ -16,6 +16,7 @@ import {
   MOOD_TO_SCORE,
   SLEEP_QUALITY_TO_HOURS,
 } from './wellbeingStore';
+import { extractSafeErrorMessage, toSafeString, toSafeStringArray } from '../utils/safeText';
 
 const SLEEP_RANK: Record<SleepQualityOption, number> = {
   Poor: 1,
@@ -981,53 +982,62 @@ export async function fetchGeminiEarlyWarningExplanation(params: {
     });
 
     const rawBody = await response.text();
-    let json: (Partial<WarningExplanation> & { error?: string }) | null = null;
+    let parsed: Record<string, unknown> | null = null;
     try {
-      json = rawBody
-        ? (JSON.parse(rawBody) as Partial<WarningExplanation> & { error?: string })
-        : null;
+      const rawJson: unknown = rawBody ? JSON.parse(rawBody) : null;
+      if (rawJson && typeof rawJson === 'object' && !Array.isArray(rawJson)) {
+        parsed = rawJson as Record<string, unknown>;
+      }
     } catch {
-      json = null;
+      parsed = null;
     }
 
-    if (!response.ok || !json || !json.explanation) {
+    const safeExplanation = parsed ? toSafeString(parsed.explanation, '').trim() : '';
+
+    if (!response.ok || !parsed || !safeExplanation) {
+      const defaultMsg =
+        'Gemini AI explanation is unavailable right now. Showing verified rule-based analysis.';
       return {
         ok: false,
-        errorMessage:
-          json?.error ||
-          'Gemini AI explanation is unavailable right now. Showing verified rule-based analysis.',
+        errorMessage: parsed ? extractSafeErrorMessage(parsed, defaultMsg) : defaultMsg,
       };
     }
+
+    const contributingFactors = toSafeStringArray(parsed.contributingFactors);
+    const recommendedNextSteps = toSafeStringArray(parsed.recommendedNextSteps);
+    const relevantResources = toSafeStringArray(parsed.relevantResources);
+    const safeModel =
+      toSafeString(parsed.model, 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
 
     return {
       ok: true,
       data: {
-        explanation: json.explanation,
+        explanation: safeExplanation,
         contributingFactors:
-          json.contributingFactors && json.contributingFactors.length > 0
-            ? json.contributingFactors
-            : record.triggeredReasons,
+          contributingFactors.length > 0 ? contributingFactors : record.triggeredReasons,
         recommendedNextSteps:
-          json.recommendedNextSteps && json.recommendedNextSteps.length > 0
-            ? json.recommendedNextSteps
-            : (audience === 'student'
-                ? record.ruleBasedStudentExplanation.recommendedNextSteps
-                : record.ruleBasedCounselorExplanation.recommendedNextSteps),
+          recommendedNextSteps.length > 0
+            ? recommendedNextSteps
+            : audience === 'student'
+            ? record.ruleBasedStudentExplanation.recommendedNextSteps
+            : record.ruleBasedCounselorExplanation.recommendedNextSteps,
         relevantResources:
-          json.relevantResources && json.relevantResources.length > 0
-            ? json.relevantResources
-            : (audience === 'student'
-                ? record.ruleBasedStudentExplanation.relevantResources
-                : record.ruleBasedCounselorExplanation.relevantResources),
+          relevantResources.length > 0
+            ? relevantResources
+            : audience === 'student'
+            ? record.ruleBasedStudentExplanation.relevantResources
+            : record.ruleBasedCounselorExplanation.relevantResources,
         source: 'gemini',
-        model: json.model ?? 'gemini-3.5-flash-lite',
+        model: safeModel,
       },
     };
-  } catch {
+  } catch (err: unknown) {
     return {
       ok: false,
-      errorMessage:
-        'Could not reach the Gemini explanation endpoint. Showing verified rule-based analysis.',
+      errorMessage: extractSafeErrorMessage(
+        err,
+        'Could not reach the Gemini explanation endpoint. Showing verified rule-based analysis.'
+      ),
     };
   }
 }

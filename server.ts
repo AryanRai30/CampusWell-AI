@@ -495,10 +495,15 @@ async function startServer() {
     }
   });
 
+  // Ensure any unmatched /api/* route returns a consistent JSON string error
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   // Always return JSON for API error middleware (e.g. malformed JSON request bodies)
   app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith('/api/')) {
-      console.error('[CampusWell AI] API middleware error:', err);
+      console.error('[CampusWell AI] API middleware error:', err instanceof Error ? err.message : 'Unknown error');
       res.status(400).json({ error: 'Invalid API request format.' });
       return;
     }
